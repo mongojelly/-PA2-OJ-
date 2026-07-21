@@ -30,4 +30,10 @@ class Database:
             "submit_count": 0,
             "resolve_count": 0,
         }
+        self.languages["python"] = {
+            "name": "python", "file_ext": ".py",
+            "compile_cmd": "", "run_cmd": "python {src}",
+            "time_limit": 1.0, "memory_limit": 128,
+        }
+
 db = Database()
