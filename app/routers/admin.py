@@ -1,6 +1,7 @@
 """Step 6: Admin routes for reset, export, import."""
 
 import json
+from typing import Optional
 import uuid
 from fastapi import APIRouter, Request, UploadFile, File
 from app.database import db
@@ -55,8 +56,10 @@ async def export_data(request: Request):
 
 
 @router.post("/api/import/")
-async def import_data(request: Request, file: UploadFile = File(...)):
+async def import_data(request: Request, file: Optional[UploadFile] = File(None)):
     user = require_admin(request)
+    if file is None:
+        raise BadRequestException("no file uploaded")
     if not file.filename or not file.filename.endswith(".json"):
         raise BadRequestException("only JSON files supported")
     try:
