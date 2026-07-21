@@ -1,4 +1,4 @@
-"""Code judging service with memory tracking."""
+﻿"""Code judging service with memory tracking."""
 
 import asyncio
 import subprocess
@@ -8,6 +8,31 @@ import time
 import psutil
 from app.database import db
 from app.config import SCORE_PER_TESTCASE
+
+
+async def _cleanup_proc(proc):
+    """彻底关闭子进程及其 Windows Proactor 传输层，防止底层 Pipe 泄漏警告"""
+    if proc is None:
+        return
+
+    try:
+        if proc.returncode is None:
+            proc.kill()
+    except (ProcessLookupError, OSError):
+        pass
+
+    try:
+        await proc.wait()
+    except Exception:
+        pass
+
+    # Windows 平台核心修复：显式关闭 SubprocessTransport
+    # 避免 GC 回收未关闭的 Transport 时触发 _ProactorBasePipeTransport.__del__ 闭管异常
+    if hasattr(proc, "_transport") and proc._transport:
+        try:
+            proc._transport.close()
+        except Exception:
+            pass
 
 
 async def judge_submission(submission_id: str):
@@ -67,7 +92,7 @@ async def _run_testcase(tc_id, code, lang, test_input,
             with open(src, "w", encoding="utf-8") as f:
                 f.write(code)
 
-            # Compile if needed
+            # 1. 编译阶段 (用 try ... finally 保证编译子进程的关闭)
             if lang.get("compile_cmd"):
                 cmd = lang["compile_cmd"]\
                     .replace("{src}", src)\
@@ -75,14 +100,18 @@ async def _run_testcase(tc_id, code, lang, test_input,
                 proc = await asyncio.create_subprocess_shell(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 try:
-                    _, _ = await asyncio.wait_for(
-                        proc.communicate(), timeout=time_limit)
-                except asyncio.TimeoutError:
-                    return {"id": tc_id, "result": "CE", "time": 0, "memory": 0}
-                if proc.returncode != 0:
-                    return {"id": tc_id, "result": "CE", "time": 0, "memory": 0}
+                    try:
+                        _, _ = await asyncio.wait_for(
+                            proc.communicate(), timeout=time_limit)
+                    except asyncio.TimeoutError:
+                        return {"id": tc_id, "result": "CE", "time": 0, "memory": 0}
 
-            # Run with time + memory monitoring
+                    if proc.returncode != 0:
+                        return {"id": tc_id, "result": "CE", "time": 0, "memory": 0}
+                finally:
+                    await _cleanup_proc(proc)
+
+            # 2. 运行阶段 (用 try ... finally 保证运行子进程的关闭)
             run_cmd = lang["run_cmd"]\
                 .replace("{src}", src)\
                 .replace("{exe}", exe)
@@ -95,93 +124,115 @@ async def _run_testcase(tc_id, code, lang, test_input,
                 stderr=subprocess.PIPE,
             )
 
-            peak_memory_kb = 0
-            mle_hit = False
-            mem_limit_bytes = memory_limit_mb * 1024 * 1024
-
             try:
-                p_monitor = psutil.Process(proc.pid)
-
-                async def _monitor_memory():
-                    nonlocal peak_memory_kb, mle_hit
-                    while True:
-                        try:
-                            if not p_monitor.is_running():
-                                break
-                            mem = p_monitor.memory_info().rss
-                            peak_memory_kb = max(peak_memory_kb, mem // 1024)
-                            if mem > mem_limit_bytes:
-                                mle_hit = True
-                                proc.kill()
-                                break
-                            for child in p_monitor.children():
-                                try:
-                                    cmem = child.memory_info().rss
-                                    peak_memory_kb = max(peak_memory_kb, cmem // 1024)
-                                    if cmem > mem_limit_bytes:
-                                        mle_hit = True
-                                        proc.kill()
-                                        break
-                                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                                    pass
-                        except (psutil.NoSuchProcess, psutil.AccessDenied):
-                            break
-                        await asyncio.sleep(0.02)
-
-                monitor_task = asyncio.create_task(_monitor_memory())
+                peak_memory_kb = 0
+                mle_hit = False
+                mem_limit_bytes = memory_limit_mb * 1024 * 1024
 
                 try:
-                    stdout, _ = await asyncio.wait_for(
-                        proc.communicate(input=test_input.encode()),
-                        timeout=time_limit,
-                    )
-                except asyncio.TimeoutError:
+                    p_monitor = psutil.Process(proc.pid)
+
+                    async def _monitor_memory():
+                        nonlocal peak_memory_kb, mle_hit
+                        while True:
+                            try:
+                                if not p_monitor.is_running():
+                                    break
+                                mem = p_monitor.memory_info().rss
+                                peak_memory_kb = max(peak_memory_kb, mem // 1024)
+                                if mem > mem_limit_bytes:
+                                    mle_hit = True
+                                    if proc.returncode is None:
+                                        try:
+                                            proc.kill()
+                                        except Exception:
+                                            pass
+                                    break
+                                for child in p_monitor.children():
+                                    try:
+                                        cmem = child.memory_info().rss
+                                        peak_memory_kb = max(peak_memory_kb, cmem // 1024)
+                                        if cmem > mem_limit_bytes:
+                                            mle_hit = True
+                                            if proc.returncode is None:
+                                                try:
+                                                    proc.kill()
+                                                except Exception:
+                                                    pass
+                                            break
+                                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                                        pass
+                            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                                break
+                            await asyncio.sleep(0.02)
+
+                    monitor_task = asyncio.create_task(_monitor_memory())
+
                     try:
-                        proc.kill()
-                    except Exception:
-                        pass
+                        stdout, _ = await asyncio.wait_for(
+                            proc.communicate(input=test_input.encode()),
+                            timeout=time_limit,
+                        )
+                    except asyncio.TimeoutError:
+                        if proc.returncode is None:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                        monitor_task.cancel()
+                        try:
+                            await monitor_task
+                        except asyncio.CancelledError:
+                            pass
+                        return {"id": tc_id, "result": "TLE",
+                                "time": round(time_limit, 2),
+                                "memory": peak_memory_kb}
+
                     monitor_task.cancel()
-                    return {"id": tc_id, "result": "TLE",
-                            "time": round(time_limit, 2),
+                    try:
+                        await monitor_task
+                    except asyncio.CancelledError:
+                        pass
+                    elapsed = time.time() - start
+
+                except psutil.NoSuchProcess:
+                    try:
+                        stdout, _ = await asyncio.wait_for(
+                            proc.communicate(input=test_input.encode()),
+                            timeout=time_limit,
+                        )
+                    except asyncio.TimeoutError:
+                        if proc.returncode is None:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                        return {"id": tc_id, "result": "TLE",
+                                "time": round(time_limit, 2), "memory": 0}
+                    elapsed = time.time() - start
+
+                if mle_hit:
+                    return {"id": tc_id, "result": "MLE",
+                            "time": round(elapsed, 2),
                             "memory": peak_memory_kb}
 
-                monitor_task.cancel()
-                elapsed = time.time() - start
+                if proc.returncode != 0:
+                    return {"id": tc_id, "result": "RE",
+                            "time": round(elapsed, 2),
+                            "memory": peak_memory_kb}
 
-            except psutil.NoSuchProcess:
-                try:
-                    stdout, _ = await asyncio.wait_for(
-                        proc.communicate(input=test_input.encode()),
-                        timeout=time_limit,
-                    )
-                except asyncio.TimeoutError:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-                    return {"id": tc_id, "result": "TLE",
-                            "time": round(time_limit, 2), "memory": 0}
-                elapsed = time.time() - start
-
-            if mle_hit:
-                return {"id": tc_id, "result": "MLE",
+                actual = stdout.decode().strip()
+                expected_clean = expected.strip()
+                if actual == expected_clean:
+                    return {"id": tc_id, "result": "AC",
+                            "time": round(elapsed, 2),
+                            "memory": peak_memory_kb}
+                return {"id": tc_id, "result": "WA",
                         "time": round(elapsed, 2),
                         "memory": peak_memory_kb}
 
-            if proc.returncode != 0:
-                return {"id": tc_id, "result": "RE",
-                        "time": round(elapsed, 2),
-                        "memory": peak_memory_kb}
-
-            actual = stdout.decode().strip()
-            expected_clean = expected.strip()
-            if actual == expected_clean:
-                return {"id": tc_id, "result": "AC",
-                        "time": round(elapsed, 2),
-                        "memory": peak_memory_kb}
-            return {"id": tc_id, "result": "WA",
-                    "time": round(elapsed, 2),
-                    "memory": peak_memory_kb}
+            finally:
+                await _cleanup_proc(proc)
 
     except Exception:
         return {"id": tc_id, "result": "UNK",
