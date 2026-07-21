@@ -5,8 +5,8 @@ from typing import Optional
 
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: Optional[str] = None
+    password: Optional[str] = None
 
 
 class RegisterRequest(BaseModel):
