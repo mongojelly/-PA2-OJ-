@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Request
 from app.database import db
-from app.models import ProblemCreate
+from app.schemas.models import ProblemCreate
 from app.utils.exceptions import NotFoundException, BadRequestException, ConflictException
 from app.auth import require_login, require_admin
 
