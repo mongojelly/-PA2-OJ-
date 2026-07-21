@@ -10,8 +10,8 @@ class LoginRequest(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    username: str
-    password: str
+    username: Optional[str] = None
+    password: Optional[str] = None
 
 
 class RoleUpdateRequest(BaseModel):
