@@ -1,5 +1,6 @@
 """In-memory data store."""
 
+import sys
 import uuid
 from datetime import datetime
 from app.config import DEFAULT_ADMIN_USERNAME, DEFAULT_ADMIN_PASSWORD
@@ -31,8 +32,8 @@ class Database:
             "resolve_count": 0,
         }
         self.languages["python"] = {
-            "name": "python", "file_ext": ".py",
-            "compile_cmd": "", "run_cmd": "python {src}",
+            "name": "python", "file_ext": ".py", "compile_cmd": "",
+            "run_cmd": f"{sys.executable} {{src}}",
             "time_limit": 1.0, "memory_limit": 128,
         }
 

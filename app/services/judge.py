@@ -89,6 +89,7 @@ async def _run_testcase(tc_id, code, lang, test_input,
                         expected, time_limit, memory_limit_mb,
                         judge_mode="standard", spj_path="") -> dict:
     """Run one test case with time and memory monitoring."""
+    loop = asyncio.get_event_loop()
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
             src = os.path.join(tmpdir, "solution" + lang["file_ext"])
@@ -96,24 +97,25 @@ async def _run_testcase(tc_id, code, lang, test_input,
             with open(src, "w", encoding="utf-8") as f:
                 f.write(code)
 
-            # 1. 编译阶段 (用 try ... finally 保证编译子进程的关闭)
+            # 1. 编译阶段
             if lang.get("compile_cmd"):
                 cmd = lang["compile_cmd"]\
                     .replace("{src}", src)\
                     .replace("{exe}", exe)
-                proc = await asyncio.create_subprocess_shell(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                loop = asyncio.get_event_loop()
+                def _run_compile():
+                    p = subprocess.Popen(cmd, shell=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    p.communicate()
+                    return p.returncode
                 try:
-                    try:
-                        _, _ = await asyncio.wait_for(
-                            proc.communicate(), timeout=time_limit)
-                    except asyncio.TimeoutError:
+                    retcode = await asyncio.wait_for(
+                        loop.run_in_executor(None, _run_compile),
+                        timeout=time_limit)
+                    if retcode != 0:
                         return {"id": tc_id, "result": "CE", "time": 0, "memory": 0}
-
-                    if proc.returncode != 0:
-                        return {"id": tc_id, "result": "CE", "time": 0, "memory": 0}
-                finally:
-                    await _cleanup_proc(proc)
+                except asyncio.TimeoutError:
+                    return {"id": tc_id, "result": "CE", "time": 0, "memory": 0}
 
             # 2. 运行阶段 (用 try ... finally 保证运行子进程的关闭)
             run_cmd = lang["run_cmd"]\
@@ -121,8 +123,8 @@ async def _run_testcase(tc_id, code, lang, test_input,
                 .replace("{exe}", exe)
 
             start = time.time()
-            proc = await asyncio.create_subprocess_shell(
-                run_cmd,
+            proc = subprocess.Popen(
+                run_cmd, shell=True,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -174,7 +176,7 @@ async def _run_testcase(tc_id, code, lang, test_input,
 
                     try:
                         stdout, _ = await asyncio.wait_for(
-                            proc.communicate(input=test_input.encode()),
+                            loop.run_in_executor(None, lambda: proc.communicate(input=test_input.encode())),
                             timeout=time_limit,
                         )
                     except asyncio.TimeoutError:
@@ -202,7 +204,7 @@ async def _run_testcase(tc_id, code, lang, test_input,
                 except psutil.NoSuchProcess:
                     try:
                         stdout, _ = await asyncio.wait_for(
-                            proc.communicate(input=test_input.encode()),
+                            loop.run_in_executor(None, lambda: proc.communicate(input=test_input.encode())),
                             timeout=time_limit,
                         )
                     except asyncio.TimeoutError:
