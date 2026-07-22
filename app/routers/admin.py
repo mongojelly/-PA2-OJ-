@@ -3,12 +3,26 @@
 import json
 from typing import Optional
 import uuid
+import os
 from fastapi import APIRouter, Request, UploadFile, File
 from app.database import db
 from app.utils.exceptions import BadRequestException, UnauthorizedException, ForbiddenException
 from app.auth import require_admin
+from app.config import BASE_DIR
+from pathlib import Path
 
 router = APIRouter(tags=["admin"])
+
+
+def _read_spj_file(spj_path):
+    """Read SPJ script content from disk, return empty string if not found."""
+    if spj_path and os.path.exists(spj_path):
+        try:
+            with open(spj_path, "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            pass
+    return ""
 
 
 @router.post("/api/reset/")
@@ -42,8 +56,11 @@ async def export_data(request: Request):
             "tags": p.get("tags", []),
             "time_limit": p.get("time_limit", 3.0),
             "memory_limit": p.get("memory_limit", 128),
-            "author": p.get("author", ""), "difficulty": p.get("difficulty", ""),
+            "author": p.get("author", ""), 
+            "difficulty": p.get("difficulty", ""),
             "public_cases": p.get("public_cases", False),
+            "judge_mode": p.get("judge_mode", "standard"),
+            "spj_content": _read_spj_file(p.get("spj_path")),
         } for p in db.problems.values()],
         "submissions": [{
             "submission_id": s["submission_id"], "user_id": s["user_id"],
@@ -108,9 +125,21 @@ async def import_data(request: Request, file: Optional[UploadFile] = File(None))
                 "tags": pd.get("tags", []),
                 "time_limit": pd.get("time_limit", 3.0),
                 "memory_limit": pd.get("memory_limit", 128),
-                "author": pd.get("author", ""), "difficulty": pd.get("difficulty", ""),
+                "author": pd.get("author", ""), 
+                "difficulty": pd.get("difficulty", ""),
+                "judge_mode": pd.get("judge_mode", "standard"),
                 "public_cases": pd.get("public_cases", False),
+                "judge_mode": pd.get("judge_mode", "standard"),
             }
+            spj_content = pd.get("spj_content", "")
+            if spj_content:
+                spj_dir = BASE_DIR / "spj"
+                os.makedirs(str(spj_dir), exist_ok=True)
+                spj_path = os.path.join(str(spj_dir), f"{pid}.py")
+                with open(spj_path, "w", encoding="utf-8") as f:
+                    f.write(spj_content)
+                db.problems[pid]["spj_path"] = spj_path
+                db.problems[pid]["judge_mode"] = "spj"
 
     if "submissions" in data and isinstance(data["submissions"], list):
         for sd in data["submissions"]:

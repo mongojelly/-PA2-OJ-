@@ -53,6 +53,8 @@ async def judge_submission(submission_id: str):
 
     memory_limit = problem.get("memory_limit", 128)
     time_limit = problem.get("time_limit", 1.0)
+    judge_mode = problem.get("judge_mode", "standard")
+    spj_path = problem.get("spj_path") or ""
     total_score = 0
     total_count = len(problem["testcases"]) * SCORE_PER_TESTCASE
     details = []
@@ -62,6 +64,7 @@ async def judge_submission(submission_id: str):
             idx + 1, submission["code"], language,
             tc["input"], tc["output"],
             time_limit, memory_limit,
+            judge_mode, spj_path,
         )
         details.append(result)
         if result["result"] == "AC":
@@ -83,7 +86,8 @@ async def judge_submission(submission_id: str):
 
 
 async def _run_testcase(tc_id, code, lang, test_input,
-                        expected, time_limit, memory_limit_mb) -> dict:
+                        expected, time_limit, memory_limit_mb,
+                        judge_mode="standard", spj_path="") -> dict:
     """Run one test case with time and memory monitoring."""
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -221,13 +225,9 @@ async def _run_testcase(tc_id, code, lang, test_input,
                             "time": round(elapsed, 2),
                             "memory": peak_memory_kb}
 
-                actual = stdout.decode().strip()
-                expected_clean = expected.strip()
-                if actual == expected_clean:
-                    return {"id": tc_id, "result": "AC",
-                            "time": round(elapsed, 2),
-                            "memory": peak_memory_kb}
-                return {"id": tc_id, "result": "WA",
+                actual = stdout.decode()
+                result = _compare_output(actual, expected, judge_mode, spj_path, test_input, tc_id, elapsed, time_limit)
+                return {"id": tc_id, "result": result,
                         "time": round(elapsed, 2),
                         "memory": peak_memory_kb}
 
@@ -237,3 +237,54 @@ async def _run_testcase(tc_id, code, lang, test_input,
     except Exception:
         return {"id": tc_id, "result": "UNK",
                 "time": 0, "memory": 0}
+
+
+def _compare_output(actual, expected, judge_mode, spj_path, test_input, tc_id, elapsed, time_limit):
+    """Compare actual vs expected output based on judge_mode.
+    Returns "AC" or "WA".
+    """
+    if judge_mode == "strict":
+        if actual == expected:
+            return "AC"
+        if actual.rstrip("\n") == expected.rstrip("\n"):
+            return "AC"
+        return "WA"
+
+    if judge_mode == "spj":
+        return _run_spj(spj_path, actual, expected, test_input, tc_id, elapsed, time_limit)
+
+    # default: standard
+    if actual.strip() == expected.strip():
+        return "AC"
+    return "WA"
+
+
+def _run_spj(spj_path, actual_output, expected_output, test_input, tc_id, elapsed, time_limit):
+    """Run SPJ script and return "AC" or "WA".
+    SPJ is called as: python spj_script input_file output_file answer_file
+    Returns AC if SPJ exits with code 0.
+    """
+    if not spj_path or not os.path.exists(spj_path):
+        return "WA"
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            input_file = os.path.join(tmpdir, "input.txt")
+            actual_file = os.path.join(tmpdir, "actual.txt")
+            expected_file = os.path.join(tmpdir, "expected.txt")
+
+            with open(input_file, "w", encoding="utf-8") as f:
+                f.write(test_input)
+            with open(actual_file, "w", encoding="utf-8") as f:
+                f.write(actual_output)
+            with open(expected_file, "w", encoding="utf-8") as f:
+                f.write(expected_output)
+
+            cmd = f"python {spj_path} {input_file} {actual_file} {expected_file}"
+            proc = subprocess.run(cmd, shell=True, capture_output=True, timeout=max(30.0, time_limit))
+            if proc.returncode == 0:
+                return "AC"
+            return "WA"
+    except subprocess.TimeoutExpired:
+        return "WA"
+    except Exception:
+        return "WA"

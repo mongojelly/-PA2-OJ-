@@ -38,7 +38,8 @@ async def add_problem(request: Request, data: ProblemCreate):
         "time_limit": data.time_limit or 3.0,
         "memory_limit": data.memory_limit or 128,
         "author": data.author or "", 
-        "difficulty": data.difficulty or ""
+        "difficulty": data.difficulty or "",
+        "judge_mode": data.judge_mode or "standard",
     }
     return {"code": 200, "msg": "add success", "data": {"id": data.id}}
 
@@ -67,6 +68,8 @@ async def get_problem(request: Request, problem_id: str):
             "memory_limit": p.get("memory_limit", 128),
             "author": p.get("author", ""), 
             "difficulty": p.get("difficulty", ""),
+            "judge_mode": p.get("judge_mode", "standard"),
+            "spj_path": p.get("spj_path") or "",
         }
     }
 

@@ -34,7 +34,7 @@ class ProblemCreate(BaseModel):
     memory_limit: Optional[int] = 128
     author: Optional[str] = ""
     difficulty: Optional[str] = ""
-
+    judge_mode: Optional[str] = "standard"
 
 class SubmissionRequest(BaseModel):
     problem_id: str

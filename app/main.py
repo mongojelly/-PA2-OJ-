@@ -7,7 +7,7 @@ from app.config import SESSION_SECRET_KEY
 from app.database import db
 from app.utils.exceptions import AppException
 
-from app.routers import problems, submissions, languages, auth, users, logs, admin
+from app.routers import problems, submissions, languages, auth, users, logs, admin, advance
 
 app = FastAPI(
     title="Simple OJ System - Student Template",
@@ -29,6 +29,7 @@ app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(logs.router)
 app.include_router(admin.router)
+app.include_router(advance.router)
 
 
 @app.exception_handler(AppException)
