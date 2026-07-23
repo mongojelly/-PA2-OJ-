@@ -38,7 +38,8 @@ class Database:
         }
 
         # # preset data for demo
-        # user_id = uuid.uuid4()
+        # now = datetime.now().strftime("%Y-%m-%d")
+        # user_id = str(uuid.uuid4())
         # self.users[user_id] = {
         #     "user_id": user_id,
         #     "username": "wgd",
