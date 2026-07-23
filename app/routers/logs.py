@@ -34,7 +34,7 @@ async def get_submission_log(request: Request, submission_id: str):
         "action": "view_log", "time": now, "status": access_status,
     }) # 存储审计日志的记录
 
-    result = {"score": sub.get("score", 0), "counts": sub.get("counts", 0)}
+    result = {"score": sub.get("score", 0), "counts": sub.get("counts", 0), "code": sub.get("code", "")}
     if is_admin or is_owner or public_cases:
         result["details"] = sub.get("details", [])
     return {"code": 200, "msg": "success", "data": result}
