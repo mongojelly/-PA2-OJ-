@@ -245,6 +245,17 @@ class OJClient:
         except Exception as e:
             return None, str(e)
 
+    def upload_spj_fileobj(self, problem_id, filename, fileobj):
+        """Upload SPJ script from a file-like object (e.g. Streamlit uploader).
+        Return (data, error_msg).
+        """
+        files = {"file": (filename, fileobj, "application/octet-stream")}
+        resp = self._post(f"/api/problems/{problem_id}/spj", files=files)
+        if resp and resp.get("code") == 200:
+            return resp.get("data"), None
+        msg = resp.get("msg", "Upload failed") if resp else "Cannot connect"
+        return None, msg
+
     def delete_spj(self, problem_id):
         """Delete SPJ script (admin). Return (data, error_msg)."""
         resp = self._delete(f"/api/problems/{problem_id}/spj")

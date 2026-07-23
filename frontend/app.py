@@ -129,6 +129,10 @@ def show_main_page():
                 result = client.get_submission_log(sid)
             if result:
                 st.metric("Score", f"{result.get('score',0)} / {result.get('counts',0)}")
+                sub_code = result.get("code", "")
+                if sub_code:
+                    with st.expander("Submitted Code", expanded=False):
+                        st.code(sub_code, language="python")
                 for d in result.get("details", []):
                     tid = d.get("id", "?")
                     tres = d.get("result", "UNK")
@@ -153,6 +157,13 @@ def show_main_page():
 
             # Add Problem
             if admin_mode == "Add Problem":
+                jm = st.selectbox("Judge Mode",
+                    ["standard", "strict", "spj"])
+                spj_file = None
+                if jm == "spj":
+                    spj_file = st.file_uploader(
+                        "Upload SPJ Script",
+                        type=["py","cpp","c","java","js","sh"])
                 with st.form("add_problem"):
                     pid = st.text_input("Problem ID")
                     title = st.text_input("Title")
@@ -160,8 +171,6 @@ def show_main_page():
                     inp = st.text_input("Input Description")
                     out = st.text_input("Output Description")
                     cons = st.text_input("Constraints")
-                    jm = st.selectbox("Judge Mode",
-                        ["standard", "strict", "spj"])
                     tl = st.number_input("Time Limit (s)", 0.1, 60.0, 1.0, 0.1)
                     ml = st.number_input("Memory Limit (MB)", 16, 1024, 128, 16)
                     si = st.text_area("Sample Input")
@@ -188,9 +197,17 @@ def show_main_page():
                             "time_limit":tl,"memory_limit":ml,
                             "hint":hint or "","source":source or "",
                             "author":author or "","difficulty":difficulty or "",
-                            "tags":tags,
+                        "tags":tags,
                         })
-                        st.success(f"Created {pid}!") if data else st.error(err)
+                        spj_ok = ""
+                        if data and spj_file:
+                            spj_file.seek(0)
+                            spj_data, spj_err = client.upload_spj_fileobj(pid, spj_file.name, spj_file)
+                            spj_ok = " + SPJ uploaded" if spj_data else " (SPJ upload failed)"
+                        if data:
+                            st.success(f"Created {pid}!{spj_ok}")
+                        else:
+                            st.error(err)
 
             # Register Language
             elif admin_mode == "Register Language":
