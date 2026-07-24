@@ -80,7 +80,7 @@ async def judge_submission(submission_id: str):
         user["submit_count"] = user.get("submit_count", 0) + 1
         resolved = set()
         for sid, s in db.submissions.items():
-            if s.get("user_id") == submission["user_id"] and s.get("score", 0) > 0:
+            if s.get("user_id") == submission["user_id"] and s.get("score", 0) >= s.get("counts", 0):
                 resolved.add(s.get("problem_id"))
         user["resolve_count"] = len(resolved)
 
